@@ -247,3 +247,22 @@ button:disabled {
     align-self: flex-start;
     margin-top: 8px;
 }
+.login-avatar {
+  width: 70px;
+  height: 70px;
+  border-radius: 50%;
+  background: #1f639f;
+  color: white;
+  font-size: 38px;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  margin: 15px auto;
+}
+.forgot-password {
+  text-align: right;
+  color: #1f639f;
+  font-size: 14px;
+  margin: 8px 0 15px;
+  cursor: pointer;
+}

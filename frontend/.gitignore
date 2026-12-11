@@ -22,5 +22,3 @@ dist-ssr
 *.njsproj
 *.sln
 *.sw?
-# Script temporário de migração
-backend/migrar-senhas.js

@@ -36,19 +36,24 @@ type Consulta = {
 type Tela = 'login' | 'cadastro';
 
 function recuperarUsuario(): Usuario | null {
-  const salvo = sessionStorage.getItem('usuario');
+  const salvo =
+    localStorage.getItem('usuario') ||
+    sessionStorage.getItem('usuario');
 
   if (!salvo) return null;
 
   try {
     return JSON.parse(salvo) as Usuario;
   } catch {
-    sessionStorage.removeItem('usuario');
-    sessionStorage.removeItem('token');
     return null;
   }
 }
-
+function recuperarToken(): string | null {
+  return (
+    localStorage.getItem('token') ||
+    sessionStorage.getItem('token')
+  );
+}
 function App() {
   const [tela, setTela] = useState<Tela>('login');
   const [nome, setNome] = useState('');
@@ -58,6 +63,12 @@ function App() {
   const [sucesso, setSucesso] = useState('');
   const [carregando, setCarregando] = useState(false);
   const [usuario, setUsuario] = useState<Usuario | null>(recuperarUsuario);
+  const [lembrarMe, setLembrarMe] = useState(false);
+  const [novoPacienteNome, setNovoPacienteNome] = useState('');
+  const [novoPacienteEmail, setNovoPacienteEmail] = useState('');
+  const [novaSenhaPaciente, setNovaSenhaPaciente] = useState('');
+  const [sucessoCadastroPaciente, setSucessoCadastroPaciente] = useState('');
+  const [erroCadastroPaciente, setErroCadastroPaciente] = useState('');
 
   const [consultas, setConsultas] = useState<Consulta[]>([]);
   const [pacientes, setPacientes] = useState<Paciente[]>([]);
@@ -67,10 +78,13 @@ function App() {
   const [erroConsultas, setErroConsultas] = useState('');
 
   const [medicos, setMedicos] = useState<Medico[]>([]);
+  const [pacienteId, setPacienteId] = useState('');
   const [medicoId, setMedicoId] = useState('');
   const [data, setData] = useState('');
   const [hora, setHora] = useState('');
   const [observacoes, setObservacoes] = useState('');
+  const [diagnostico, setDiagnostico] = useState('');
+  const [observacoesAtendimento, setObservacoesAtendimento] = useState('');
   const [carregandoMedicos, setCarregandoMedicos] = useState(false);
   const [carregandoAgendamento, setCarregandoAgendamento] = useState(false);
   const [erroAgendamento, setErroAgendamento] = useState('');
@@ -155,7 +169,7 @@ async function carregarPacientes(token: string) {
   useEffect(() => {
     if (!usuario) return;
 
-    const token = sessionStorage.getItem('token');
+const token = recuperarToken();
 
     if (!token) {
       sair();
@@ -164,12 +178,13 @@ async function carregarPacientes(token: string) {
 
     carregarConsultas(token);
 
-    if (usuario.perfil === 'paciente') {
-      carregarMedicos(token);
-    }
-    if (usuario.perfil === 'secretaria') {
+if (usuario.perfil === 'paciente' || usuario.perfil === 'secretaria') {
+  carregarMedicos(token);
+}
+
+if (usuario.perfil === 'secretaria') {
   carregarPacientes(token);
-    }
+}
   }, [usuario]);
 
   async function fazerLogin(e: FormEvent<HTMLFormElement>) {
@@ -191,9 +206,12 @@ async function carregarPacientes(token: string) {
         throw new Error(dados.erro || 'Falha no login.');
       }
 
-      sessionStorage.setItem('token', dados.token);
-      sessionStorage.setItem('usuario', JSON.stringify(dados.usuario));
-      setUsuario(dados.usuario);
+const armazenamento = lembrarMe ? localStorage : sessionStorage;
+
+armazenamento.setItem('token', dados.token);
+armazenamento.setItem('usuario', JSON.stringify(dados.usuario));
+
+setUsuario(dados.usuario);
     } catch (error) {
       setErro(error instanceof Error ? error.message : 'Erro ao fazer login.');
     } finally {
@@ -241,17 +259,17 @@ async function carregarPacientes(token: string) {
     setErroAgendamento('');
     setSucessoAgendamento('');
 
-    const token = sessionStorage.getItem('token');
+    const token = recuperarToken();
 
     if (!token) {
       sair();
       return;
     }
 
-    if (!medicoId || !data || !hora) {
-      setErroAgendamento('Selecione médico, data e horário.');
-      return;
-    }
+if (!pacienteId || !medicoId || !data || !hora) {
+  setErroAgendamento('Selecione paciente, médico, data e horário.');
+  return;
+}
 
     const dataHora = `${data} ${hora}:00`;
 
@@ -264,11 +282,12 @@ async function carregarPacientes(token: string) {
           'Content-Type': 'application/json',
           Authorization: `Bearer ${token}`
         },
-        body: JSON.stringify({
-          medico_id: Number(medicoId),
-          data_hora: dataHora,
-          observacoes
-        })
+body: JSON.stringify({
+  paciente_id: Number(pacienteId),
+  medico_id: Number(medicoId),
+  data_hora: dataHora,
+  observacoes
+})
       });
 
       const dados = await resposta.json();
@@ -284,6 +303,7 @@ async function carregarPacientes(token: string) {
 
       setSucessoAgendamento('Consulta agendada com sucesso!');
       setMedicoId('');
+      setPacienteId('');
       setData('');
       setHora('');
       setObservacoes('');
@@ -297,11 +317,67 @@ async function carregarPacientes(token: string) {
       setCarregandoAgendamento(false);
     }
   }
-async function atualizarStatusConsulta(
+
+async function registrarAtendimento(
+  id: number,
+  observacoesOriginais: string | null
+) {
+  const token = recuperarToken();
+
+  if (!token) {
+    sair();
+    return;
+  }
+
+  if (!diagnostico.trim()) {
+    setErroConsultas('Informe o diagnóstico.');
+    return;
+  }
+
+  const registroClinico = [
+    observacoesOriginais,
+    `Diagnóstico: ${diagnostico.trim()}`,
+    `Observações do atendimento: ${observacoesAtendimento.trim() || 'Não informadas'}`
+  ].filter(Boolean).join('\n');
+
+  try {
+    const resposta = await fetch(`${API_URL}/consultas/${id}`, {
+      method: 'PATCH',
+      headers: {
+        'Content-Type': 'application/json',
+        Authorization: `Bearer ${token}`
+      },
+      body: JSON.stringify({
+        status: 'realizada',
+        observacoes: registroClinico
+      })
+    });
+
+    const dados = await resposta.json();
+
+    if (!resposta.ok) {
+      throw new Error(dados.erro || 'Não foi possível registrar o atendimento.');
+    }
+
+    setDiagnostico('');
+    setObservacoesAtendimento('');
+    setErroConsultas('');
+
+    await carregarConsultas(token);
+  } catch (error) {
+    setErroConsultas(
+      error instanceof Error
+        ? error.message
+        : 'Erro ao registrar atendimento.'
+    );
+  }
+}
+
+  async function atualizarStatusConsulta(
   id: number,
   status: 'realizada' | 'cancelada'
 ) {
-  const token = sessionStorage.getItem('token');
+  const token = recuperarToken();
 
   if (!token) {
     sair();
@@ -333,7 +409,55 @@ async function atualizarStatusConsulta(
     );
   }
 }
+async function cadastrarPaciente(e: React.FormEvent<HTMLFormElement>) {
+  e.preventDefault();
+
+  const token = recuperarToken();
+
+  if (!token) {
+    sair();
+    return;
+  }
+
+  setErroCadastroPaciente('');
+  setSucessoCadastroPaciente('');
+
+  try {
+    const resposta = await fetch(`${API_URL}/usuarios/secretaria`, {
+      method: 'POST',
+      headers: {
+        'Content-Type': 'application/json',
+        Authorization: `Bearer ${token}`
+      },
+      body: JSON.stringify({
+        nome: novoPacienteNome,
+        email: novoPacienteEmail,
+        senha: novaSenhaPaciente
+      })
+    });
+
+    const dados = await resposta.json();
+
+    if (!resposta.ok) {
+      throw new Error(dados.erro || 'Não foi possível cadastrar o paciente.');
+    }
+
+    setSucessoCadastroPaciente('Paciente cadastrado com sucesso!');
+    setNovoPacienteNome('');
+    setNovoPacienteEmail('');
+    setNovaSenhaPaciente('');
+
+    await carregarPacientes(token);
+  } catch (error) {
+    setErroCadastroPaciente(
+      error instanceof Error ? error.message : 'Erro ao cadastrar paciente.'
+    );
+  }
+}
   function sair() {
+    localStorage.removeItem('token');
+    localStorage.removeItem('usuario');
+
     sessionStorage.removeItem('token');
     sessionStorage.removeItem('usuario');
 
@@ -400,8 +524,41 @@ async function atualizarStatusConsulta(
       </button>
     </div>
 )}
-        {consulta.observacoes && (
-          <p><strong>Observações:</strong> {consulta.observacoes}</p>
+{consulta.observacoes && (
+  <p><strong>Observações:</strong> {consulta.observacoes}</p>
+)}
+
+{usuario?.perfil === 'medico' && (
+          <div className="acoes-consulta">
+            <h4>Registrar atendimento clínico</h4>
+
+            <label>Diagnóstico</label>
+            <textarea
+              rows={2}
+              value={diagnostico}
+              onChange={(e) => setDiagnostico(e.target.value)}
+              placeholder="Informe o diagnóstico"
+            />
+
+            <label>Observações do atendimento</label>
+            <textarea
+              rows={3}
+              value={observacoesAtendimento}
+              onChange={(e) => setObservacoesAtendimento(e.target.value)}
+              placeholder="Descreva o atendimento realizado"
+            />
+
+            <button
+              type="button"
+              onClick={() => registrarAtendimento(
+                consulta.id,
+                consulta.observacoes
+              )}
+            >
+              Registrar atendimento
+            </button>
+          </div>
+
         )}
       </article>
     ));
@@ -525,6 +682,109 @@ async function atualizarStatusConsulta(
           <section className="painel">
             <h2>Painel da Secretária</h2>
             <div className="painel-card">
+  <h3>Cadastrar novo paciente</h3>
+
+  {sucessoCadastroPaciente && (
+    <p className="mensagem-sucesso">{sucessoCadastroPaciente}</p>
+  )}
+
+  {erroCadastroPaciente && (
+    <p className="mensagem-erro">{erroCadastroPaciente}</p>
+  )}
+
+  <form onSubmit={cadastrarPaciente}>
+    <input
+      type="text"
+      placeholder="Nome completo"
+      value={novoPacienteNome}
+      onChange={(e) => setNovoPacienteNome(e.target.value)}
+      required
+    />
+
+    <input
+      type="email"
+      placeholder="E-mail"
+      value={novoPacienteEmail}
+      onChange={(e) => setNovoPacienteEmail(e.target.value)}
+      required
+    />
+
+    <input
+      type="password"
+      placeholder="Senha inicial"
+      value={novaSenhaPaciente}
+      onChange={(e) => setNovaSenhaPaciente(e.target.value)}
+      minLength={6}
+      required
+    />
+
+    <button type="submit">Cadastrar paciente</button>
+  </form>
+</div>
+]<div className="painel-card">
+  <h3>Agendar nova consulta</h3>
+
+  {sucessoAgendamento && (
+    <p className="mensagem-sucesso">{sucessoAgendamento}</p>
+  )}
+
+  {erroAgendamento && (
+    <p className="mensagem-erro">{erroAgendamento}</p>
+  )}
+
+  <form onSubmit={agendarConsulta}>
+    <select
+      value={pacienteId}
+      onChange={(e) => setPacienteId(e.target.value)}
+      required
+    >
+      <option value="">Selecione o paciente</option>
+      {pacientes.map((paciente) => (
+        <option key={paciente.id} value={paciente.id}>
+          {paciente.nome}
+        </option>
+      ))}
+    </select>
+
+    <select
+      value={medicoId}
+      onChange={(e) => setMedicoId(e.target.value)}
+      required
+    >
+      <option value="">Selecione o médico</option>
+      {medicos.map((medico) => (
+        <option key={medico.id} value={medico.id}>
+          {medico.nome}
+        </option>
+      ))}
+    </select>
+
+    <input
+      type="date"
+      value={data}
+      onChange={(e) => setData(e.target.value)}
+      required
+    />
+
+    <input
+      type="time"
+      value={hora}
+      onChange={(e) => setHora(e.target.value)}
+      required
+    />
+
+    <textarea
+      placeholder="Observações (opcional)"
+      value={observacoes}
+      onChange={(e) => setObservacoes(e.target.value)}
+    />
+
+    <button type="submit" disabled={carregandoAgendamento}>
+      {carregandoAgendamento ? 'Agendando...' : 'Agendar consulta'}
+    </button>
+  </form>
+</div>
+            <div className="painel-card">
               <h3>Gerenciar consultas</h3>
               {exibirConsultas()}
             </div>
@@ -565,7 +825,9 @@ async function atualizarStatusConsulta(
         {sucesso && <div className="mensagem-sucesso">{sucesso}</div>}
 
         {tela === 'login' ? (
-          <>
+          <><div className="login-avatar">
+  👤
+</div>
             <h2>Entrar</h2>
             <form onSubmit={fazerLogin}>
               <input
@@ -583,8 +845,19 @@ async function atualizarStatusConsulta(
                 onChange={(e) => setSenha(e.target.value)}
                 required
               />
-
+              <label>
+             <input
+                type="checkbox"
+                checked={lembrarMe}
+                onChange={(e) => setLembrarMe(e.target.checked)}
+  />
+              Lembrar-me
+              </label>
+              <p className="forgot-password">
+                Forgot Password?
+</p>
               <button type="submit" disabled={carregando}>
+
                 {carregando ? 'Entrando...' : 'Entrar'}
               </button>
             </form>
