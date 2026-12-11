@@ -1,18 +1,29 @@
 
+require('dotenv').config();
+
 const express = require('express');
 const cors = require('cors');
 const db = require('./db');
+
 const usuariosRoutes = require('./routes/usuarios');
 const consultasRoutes = require('./routes/consultas');
-require('dotenv').config();
+const authRoutes = require('./routes/auth');
+
+const { autenticar } = require('./middleware/auth');
 
 const app = express();
 
-// Middlewares básicos
 app.use(cors());
 app.use(express.json());
+
+// Login público
+app.use('/api/auth', authRoutes);
+
+// Cadastro e listagem de usuários
 app.use('/usuarios', usuariosRoutes);
-app.use('/consultas', consultasRoutes);
+
+// Consultas exigem autenticação
+app.use('/consultas', autenticar, consultasRoutes);
 
 // Rota inicial
 app.get('/', (req, res) => {
@@ -21,7 +32,7 @@ app.get('/', (req, res) => {
     });
 });
 
-// Teste de conexão com MySQL
+// Teste de conexão MySQL
 app.get('/teste-conexao', async (req, res) => {
     try {
         await db.query('SELECT 1');
@@ -38,12 +49,12 @@ app.get('/teste-conexao', async (req, res) => {
     }
 });
 
-// Inicialização do servidor
 const PORT = process.env.PORT || 5000;
 
 app.listen(PORT, () => {
     console.log(`Servidor rodando na porta ${PORT}`);
 });
+
 process.on('uncaughtException', (err) => {
     console.error('Erro inesperado:', err);
 });
